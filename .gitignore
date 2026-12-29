@@ -1,0 +1,41 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Databases
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs
+logs/
+*.log
+
+# TTS and generated audio
+voice_output/
+voice_tests/
+*.mp3
+*.onnx
+mat_tts_lab/
+
+# Backups
+backups/
+backup_*/
+*.bak
+*.bak*
+*.backup*
+*.before_*
+
+# Test and debug artifacts
+deadpool_test.html
+test_*
+*_test.*
+*debug*
+DEADPOOL_STREAMING_AUDIT.txt
