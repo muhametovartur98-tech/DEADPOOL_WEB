@@ -1528,9 +1528,9 @@ if __name__ == "__main__":
     else:
         print("[TTS] Отключён настройкой TTS_ENABLED=0.", flush=True)
 
-    host = os.environ.get("HOST", "127.0.0.1")
-    port = int(os.environ.get("PORT", "8000"))
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", "5000"))
     server = ThreadingHTTPServer((host, port), Handler)
-    print("DEADPOOL WEB запущен: http://127.0.0.1:8000")
+    print(f"DEADPOOL WEB запущен: http://{host}:{port}")
     print("Для остановки нажми Ctrl+C")
     server.serve_forever()
