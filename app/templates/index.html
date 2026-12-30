@@ -2215,19 +2215,27 @@ function prepareDeadpoolAudio() {
 }
 
 function queueDeadpoolAudio(data, ctx) {
-    if (!ctx) return;
+    if (!ctx) {
+        console.warn("DEADPOOL: AudioContext недоступен");
+        return;
+    }
 
     deadpoolAudioChain = deadpoolAudioChain.then(async () => {
+        if (ctx.state === "suspended") {
+            await ctx.resume();
+        }
+        if (ctx.state !== "running") {
+            throw new Error("AudioContext is not running: " + ctx.state);
+        }
+
         const binary = atob(data);
         const bytes = new Uint8Array(binary.length);
-
         for (let i = 0; i < binary.length; i++) {
             bytes[i] = binary.charCodeAt(i);
         }
 
-        const buffer = await ctx.decodeAudioData(bytes.buffer);
+        const buffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
         const source = ctx.createBufferSource();
-
         source.buffer = buffer;
         source.connect(ctx.destination);
 
@@ -2235,12 +2243,10 @@ function queueDeadpoolAudio(data, ctx) {
             deadpoolAudioNextTime,
             ctx.currentTime + 0.05
         );
-
         deadpoolAudioNextTime = start + buffer.duration + 0.12;
 
         await new Promise(resolve => {
             source.onended = resolve;
-
             try {
                 source.start(start);
             } catch (error) {
