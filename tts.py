@@ -214,7 +214,20 @@ def synthesize_to_wav_bytes(text):
     )
     if not result.stdout:
         raise RuntimeError("Empty WAV from Mat-TTS")
-    return result.stdout
+    import struct
+
+    wav_bytes = bytearray(result.stdout)
+    if len(wav_bytes) < 44 or wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
+        raise ValueError("FFmpeg вернул некорректный WAV")
+
+    data_pos = wav_bytes.find(b"data")
+    if data_pos < 0 or data_pos + 8 > len(wav_bytes):
+        raise ValueError("В WAV не найден корректный блок data")
+
+    struct.pack_into("<I", wav_bytes, 4, len(wav_bytes) - 8)
+    struct.pack_into("<I", wav_bytes, data_pos + 4, len(wav_bytes) - data_pos - 8)
+
+    return bytes(wav_bytes)
 
 
 def get_status():
