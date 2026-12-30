@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timedelta, timezone
 from auth import connect, execute, DATABASE_URL
 
 
@@ -141,8 +142,61 @@ def get_owner_analytics():
             for row in plan_rows
         }
 
+        # Последние 30 календарных дней в UTC.
+        today = datetime.now(timezone.utc).date()
+        start_date = today - timedelta(days=29)
+        start_ts = int(datetime.combine(
+            start_date, datetime.min.time(), tzinfo=timezone.utc
+        ).timestamp())
+
+        dates = [
+            (start_date + timedelta(days=i)).isoformat()
+            for i in range(30)
+        ]
+        daily_registrations = {date: 0 for date in dates}
+        daily_requests = {date: 0 for date in dates}
+
+        def row_value(row, key, index):
+            try:
+                return row[key]
+            except (TypeError, KeyError, IndexError):
+                return row[index]
+
+        registration_rows = execute(db, """
+            SELECT created_at
+            FROM users
+            WHERE created_at >= ?
+        """, (start_ts,)).fetchall()
+
+        request_rows = execute(db, """
+            SELECT created_at
+            FROM analytics_events
+            WHERE created_at >= ?
+        """, (start_ts,)).fetchall()
+
+        for row in registration_rows:
+            date = datetime.fromtimestamp(
+                int(row_value(row, "created_at", 0)), timezone.utc
+            ).date().isoformat()
+            if date in daily_registrations:
+                daily_registrations[date] += 1
+
+        for row in request_rows:
+            date = datetime.fromtimestamp(
+                int(row_value(row, "created_at", 0)), timezone.utc
+            ).date().isoformat()
+            if date in daily_requests:
+                daily_requests[date] += 1
+
+        daily = {
+            "labels": dates,
+            "registrations": [daily_registrations[d] for d in dates],
+            "requests": [daily_requests[d] for d in dates],
+        }
+
     return {
         "generated_at": now,
+        "daily": daily,
         "users": {
             "total": total_users,
             "verified": verified_users,
