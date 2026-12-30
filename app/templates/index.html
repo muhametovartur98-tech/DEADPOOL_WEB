@@ -177,6 +177,34 @@ textarea {
     background: #292929;
 }
 
+
+.mic-button, .workout-button {
+    min-height: 43px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text);
+    padding: 0 13px;
+    cursor: pointer;
+    transition: background .2s, border-color .2s;
+}
+.mic-button:hover, .workout-button:hover {
+    background: #292929;
+    border-color: var(--accent);
+}
+.mic-button.recording {
+    background: #4a2026;
+    border-color: var(--accent);
+    animation: micPulse 1.2s infinite;
+}
+@keyframes micPulse {
+    50% { box-shadow: 0 0 0 5px #e5394522; }
+}
+.workout-button { color: var(--muted); }
+@media(max-width:500px) {
+    .workout-button { padding: 0 9px; font-size: 13px; }
+    .mic-button { width: 43px; padding: 0; }
+}
 .image-input {
     display: none;
 }
@@ -524,6 +552,8 @@ footer {
         <textarea id="prompt" rows="1"
             placeholder="Напиши сообщение..."
             aria-label="Message"></textarea>
+        <button class="mic-button" id="micButton" type="button" aria-label="Voice input" title="Голосовой ввод">🎙</button>
+        <button class="workout-button" id="workoutButton" type="button">🏃 Тренировка</button>
         <button class="send" id="send" type="submit" aria-label="Send">➤</button>
         <div class="image-preview" id="imagePreview"></div>
     </form>
@@ -563,6 +593,89 @@ const promptBox = document.getElementById("prompt");
 const send = document.getElementById("send");
 const imageInput = document.getElementById("imageInput");
 const attachImage = document.getElementById("attachImage");
+const micButton = document.getElementById("micButton");
+const workoutButton = document.getElementById("workoutButton");
+
+let speechRecognition = null;
+let speechFinalText = "";
+
+function updateQuickActionLabels() {
+    const ru = currentLanguage === "ru";
+    micButton.title = ru ? "Голосовой ввод" : "Voice input";
+    micButton.setAttribute("aria-label", micButton.title);
+    workoutButton.textContent = ru ? "🏃 Тренировка" : "🏃 Workout";
+}
+
+micButton.addEventListener("click", () => {
+    const SpeechAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechAPI) {
+        alert(currentLanguage === "ru"
+            ? "Распознавание речи не поддерживается этим браузером. Попробуй Chrome."
+            : "Speech recognition is not supported by this browser. Try Chrome.");
+        return;
+    }
+    if (speechRecognition) {
+        speechRecognition.stop();
+        return;
+    }
+
+    speechFinalText = "";
+    const recognition = new SpeechAPI();
+    speechRecognition = recognition;
+    recognition.lang = currentLanguage === "ru" ? "ru-RU" : "en-US";
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    micButton.classList.add("recording");
+    micButton.textContent = "■";
+
+    recognition.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const text = event.results[i][0].transcript;
+            if (event.results[i].isFinal) speechFinalText += text + " ";
+            else interim += text;
+        }
+        if (interim) promptBox.placeholder = interim;
+    };
+
+    recognition.onerror = (event) => {
+        console.warn("DEADPOOL speech recognition:", event.error);
+    };
+
+    recognition.onend = () => {
+        speechRecognition = null;
+        micButton.classList.remove("recording");
+        micButton.textContent = "🎙";
+        promptBox.placeholder = translations[currentLanguage].placeholder;
+
+        const transcript = speechFinalText.trim();
+        if (transcript && !send.disabled) {
+            promptBox.value = [promptBox.value.trim(), transcript]
+                .filter(Boolean).join(" ");
+            promptBox.dispatchEvent(new Event("input", {bubbles: true}));
+            form.requestSubmit();
+        }
+    };
+
+    try {
+        recognition.start();
+    } catch (error) {
+        speechRecognition = null;
+        micButton.classList.remove("recording");
+        micButton.textContent = "🎙";
+        console.error("DEADPOOL microphone:", error);
+    }
+});
+
+workoutButton.addEventListener("click", () => {
+    const request = currentLanguage === "ru"
+        ? "Составь безопасный и умеренный план физической активности на неделю. Учитывай мой возраст, уровень подготовки и доступное оборудование — сначала уточни эти данные, если их не хватает. Сделай акцент на здоровье, правильной технике, разминке, отдыхе и постепенной нагрузке. Не включай цели похудения, подсчёт калорий или экстремальные нагрузки."
+        : "Create a safe, moderate weekly physical activity plan. First ask about my age, experience and available equipment if needed. Focus on health, proper technique, warm-up, recovery and gradual progression. Do not include weight-loss goals, calorie counting or extreme exercise.";
+
+    promptBox.value = request;
+    promptBox.dispatchEvent(new Event("input", {bubbles: true}));
+    promptBox.focus();
+});
 const imagePreview = document.getElementById("imagePreview");
 
 let selectedImage = null;
@@ -1527,6 +1640,7 @@ function setLanguage(lang) {
     document.getElementById("subtitle").textContent = t.subtitle;
     document.getElementById("note").textContent = t.note;
     promptBox.placeholder = t.placeholder;
+    updateQuickActionLabels();
     document.getElementById("newChat").textContent =
         lang === "ru" ? "＋ Новый чат" : "＋ New chat";
     document.getElementById("chatListHeading").textContent =
