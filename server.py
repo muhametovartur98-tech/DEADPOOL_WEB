@@ -32,6 +32,7 @@ if _ENV_FILE.is_file():
 
 from ai import generate_reply
 from auth import init_db, init_chat_tables, save_user_chats, get_user_chats, delete_user_chat, register_user, authenticate_user, create_session, get_session_user, revoke_session, init_subscription_tables, get_subscription, get_owner_stats, PLAN_CATALOG
+from analytics import init_analytics_tables, classify_analytics_category, record_analytics_event, get_owner_analytics
 
 BASE_DIR = Path(__file__).resolve().parent
 HTML_FILE = BASE_DIR / "app" / "templates" / "index.html"
@@ -1115,6 +1116,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(500, {"error": "Could not load subscription"})
             return
 
+        if self.path == "/api/owner/analytics":
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            if user.get("role") != "owner":
+                self.send_json(403, {"error": "Owner access required"})
+                return
+            try:
+                self.send_json(200, {"analytics": get_owner_analytics()})
+            except Exception as exc:
+                print(f"[OWNER ANALYTICS] {type(exc).__name__}", flush=True)
+                self.send_json(500, {"error": "Could not load analytics"})
+            return
+
         if self.path == "/api/owner/stats":
             user = get_session_user(self.auth_token())
             if not user:
@@ -1252,6 +1268,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not valid.get(image_mime, False):
                     self.send_json(400, {"error": "Image signature mismatch"})
                     return
+            analytics_user = get_session_user(self.auth_token())
+            analytics_user_id = analytics_user["id"] if analytics_user else None
+            analytics_category = classify_analytics_category(
+                message, bool(image_data)
+            )
+
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-transform")
@@ -1388,6 +1410,16 @@ class Handler(BaseHTTPRequestHandler):
                                     if phrase and any(ch.isalnum() for ch in phrase):
                                         await phrases.put((phrase, time.perf_counter()))
                                         first_speech_sent = True
+
+                        try:
+                            record_analytics_event(
+                                analytics_user_id, analytics_category
+                            )
+                        except Exception as analytics_exc:
+                            print(
+                                f"[ANALYTICS] {type(analytics_exc).__name__}",
+                                flush=True
+                            )
 
                         # Отправляем остаток после завершения генерации.
                         tail = (pending_speech + " " + buffer).strip()
@@ -1620,6 +1652,7 @@ if __name__ == "__main__":
     init_db()
     init_chat_tables()
     init_subscription_tables()
+    init_analytics_tables()
     if TTS_ENABLED:
         print("[TTS] Предварительная загрузка Mat-TTS...", flush=True)
         try:

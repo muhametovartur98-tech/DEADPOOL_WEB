@@ -318,6 +318,15 @@ footer {
 .billing-stat strong{display:block;font-size:22px;margin-top:5px}
 .billing-stat span{font-size:12px;color:var(--muted)}
 .billing-error{color:#ff9999;font-size:13px;margin-top:10px}
+.analytics-section{margin-top:20px}
+.analytics-section h4{font-size:14px;margin:18px 0 9px}
+.analytics-extra{margin-top:9px}
+.analytics-categories{display:grid;gap:9px}
+.analytics-category{display:grid;gap:5px}
+.analytics-category-head{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.analytics-bar{height:7px;background:var(--border);border-radius:8px;overflow:hidden}
+.analytics-bar-fill{height:100%;background:var(--accent);border-radius:8px}
+
 @media(max-width:620px){.billing-grid{grid-template-columns:1fr}.billing-stat-grid{grid-template-columns:1fr 1fr}}
 
 </style>
@@ -386,6 +395,38 @@ footer {
             </div>
         </div>
         <p class="billing-hint" id="statPlans"></p>
+        <div class="analytics-section">
+            <h4 id="analyticsUsersTitle">Регистрации</h4>
+            <div class="billing-stat-grid">
+                <div class="billing-stat"><span>За день</span><strong id="analyticsRegDay">—</strong></div>
+                <div class="billing-stat"><span>За неделю</span><strong id="analyticsRegWeek">—</strong></div>
+                <div class="billing-stat"><span>За месяц</span><strong id="analyticsRegMonth">—</strong></div>
+            </div>
+            <h4 id="analyticsRequestsTitle">Запросы</h4>
+            <div class="billing-stat-grid">
+                <div class="billing-stat"><span>За день</span><strong id="analyticsReqDay">—</strong></div>
+                <div class="billing-stat"><span>За неделю</span><strong id="analyticsReqWeek">—</strong></div>
+                <div class="billing-stat"><span>За месяц</span><strong id="analyticsReqMonth">—</strong></div>
+            </div>
+            <div class="billing-stat-grid analytics-extra">
+                <div class="billing-stat">
+                    <span id="analyticsActiveLabel">Активные пользователи за 7 дней</span>
+                    <strong id="analyticsActive">—</strong>
+                </div>
+                <div class="billing-stat">
+                    <span id="analyticsPaymentLabel">Статус оплаты</span>
+                    <strong id="analyticsPayment">—</strong>
+                </div>
+            </div>
+            <h4 id="analyticsCategoriesTitle">Популярные категории запросов за 30 дней</h4>
+            <div id="analyticsCategories" class="analytics-categories">
+                <span class="billing-hint">Загрузка...</span>
+            </div>
+            <p class="billing-hint" id="analyticsPrivacyNote">
+                Сохраняются только категории запросов, без текста сообщений.
+            </p>
+            <p class="billing-error" id="analyticsError" role="status"></p>
+        </div>
     </div>
 </section>
 
@@ -769,6 +810,113 @@ async function refreshBilling() {
                 (Object.keys(byPlan).length
                     ? Object.entries(byPlan).map(([name, count]) => `${name}: ${count}`).join(" · ")
                     : "0");
+
+            try {
+                const analyticsResponse = await fetch("/api/owner/analytics", {
+                    credentials: "same-origin"
+                });
+                if (!analyticsResponse.ok) throw new Error("analytics");
+
+                const payload = await analyticsResponse.json();
+                const a = payload.analytics || {};
+                const users = a.users || {};
+                const registrations = users.registrations || {};
+                const requests = a.requests || {};
+
+                const put = (id, value) => {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = String(value ?? 0);
+                };
+
+                put("analyticsRegDay", registrations.day);
+                put("analyticsRegWeek", registrations.week);
+                put("analyticsRegMonth", registrations.month);
+                put("analyticsReqDay", requests.day);
+                put("analyticsReqWeek", requests.week);
+                put("analyticsReqMonth", requests.month);
+                put("analyticsActive", users.active_7d);
+
+                const english = currentLanguage === "en";
+                put("analyticsUsersTitle", english ? "Registrations" : "Регистрации");
+                put("analyticsRequestsTitle", english ? "Requests" : "Запросы");
+                put("analyticsActiveLabel", english
+                    ? "Active users in 7 days (by requests)"
+                    : "Активные пользователи за 7 дней (по запросам)");
+                put("analyticsPaymentLabel", english ? "Payment status" : "Статус оплаты");
+                put("analyticsCategoriesTitle", english
+                    ? "Popular request categories (30 days)"
+                    : "Популярные категории запросов за 30 дней");
+                put("analyticsPayment", a.payments_connected
+                    ? (english ? "Connected" : "Подключена")
+                    : (english ? "Not connected" : "Не подключена"));
+
+                const note = document.getElementById("analyticsPrivacyNote");
+                if (note) note.textContent = english
+                    ? "Only request categories are stored, not message text."
+                    : "Сохраняются только категории запросов, без текста сообщений.";
+
+                const container = document.getElementById("analyticsCategories");
+                container.replaceChildren();
+
+                const entries = Object.entries(a.categories_30d || {})
+                    .map(([name, value]) => [name, Math.max(0, Number(value) || 0)])
+                    .sort((x, y) => y[1] - x[1]);
+
+                if (!entries.length) {
+                    const empty = document.createElement("span");
+                    empty.className = "billing-hint";
+                    empty.textContent = english ? "No requests yet" : "Запросов пока нет";
+                    container.appendChild(empty);
+                } else {
+                    const maxValue = Math.max(1, ...entries.map(item => item[1]));
+                    const names = {
+                        programming: english ? "Programming" : "Программирование",
+                        news: english ? "News" : "Новости",
+                        education: english ? "Education" : "Обучение",
+                        writing: english ? "Writing" : "Тексты",
+                        images: english ? "Images" : "Изображения",
+                        general: english ? "General" : "Общие"
+                    };
+
+                    for (const [name, count] of entries) {
+                        const item = document.createElement("div");
+                        item.className = "analytics-category";
+
+                        const head = document.createElement("div");
+                        head.className = "analytics-category-head";
+
+                        const label = document.createElement("span");
+                        label.textContent = names[name] || name;
+
+                        const number = document.createElement("strong");
+                        number.textContent = String(count);
+                        head.append(label, number);
+
+                        const bar = document.createElement("div");
+                        bar.className = "analytics-bar";
+
+                        const fill = document.createElement("div");
+                        fill.className = "analytics-bar-fill";
+                        fill.style.width = `${Math.min(100, count / maxValue * 100)}%`;
+
+                        bar.appendChild(fill);
+                        item.append(head, bar);
+                        container.appendChild(item);
+                    }
+                }
+
+                const analyticsError = document.getElementById("analyticsError");
+                if (analyticsError) analyticsError.textContent = "";
+            } catch (analyticsErr) {
+                console.warn("DEADPOOL analytics:", analyticsErr);
+                const analyticsError = document.getElementById("analyticsError");
+                if (analyticsError) {
+                    analyticsError.textContent = currentLanguage === "en"
+                        ? "Analytics temporarily unavailable"
+                        : "Аналитика временно недоступна";
+                }
+            }
+
         }
     } catch (err) {
         console.warn("DEADPOOL billing:", err);
