@@ -9,8 +9,29 @@ import binascii
 import re
 import secrets
 
+# Автозагрузка .env для DEADPOOL — до импорта ai и auth.
+_ENV_FILE = Path(__file__).resolve().parent / ".env"
+if _ENV_FILE.is_file():
+    for _line in _ENV_FILE.read_text(encoding="utf-8").splitlines():
+        _line = _line.strip()
+        if not _line or _line.startswith("#") or "=" not in _line:
+            continue
+        _key, _value = _line.split("=", 1)
+        _key = _key.strip()
+        if _key.startswith("export "):
+            _key = _key[7:].strip()
+        _value = _value.strip()
+        if len(_value) >= 2 and _value[0] == _value[-1] and _value[0] in ("'", '"'):
+            _value = _value[1:-1]
+        elif " #" in _value:
+            _value = _value.split(" #", 1)[0].rstrip()
+        if _key:
+            os.environ.setdefault(_key, _value)
+
+
+
 from ai import generate_reply
-from auth import init_db, init_chat_tables, save_user_chats, get_user_chats, delete_user_chat, register_user, authenticate_user, create_session, get_session_user, revoke_session
+from auth import init_db, init_chat_tables, save_user_chats, get_user_chats, delete_user_chat, register_user, authenticate_user, create_session, get_session_user, revoke_session, init_subscription_tables, get_subscription, get_owner_stats, PLAN_CATALOG
 
 BASE_DIR = Path(__file__).resolve().parent
 HTML_FILE = BASE_DIR / "app" / "templates" / "index.html"
@@ -1078,6 +1099,37 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"user": user})
             return
 
+        if self.path == "/api/plans":
+            self.send_json(200, {"plans": PLAN_CATALOG})
+            return
+
+        if self.path == "/api/subscription":
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            try:
+                self.send_json(200, {"subscription": get_subscription(user["id"])})
+            except Exception as exc:
+                print(f"[SUBSCRIPTION] ERROR: {type(exc).__name__}", flush=True)
+                self.send_json(500, {"error": "Could not load subscription"})
+            return
+
+        if self.path == "/api/owner/stats":
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            if user.get("role") != "owner":
+                self.send_json(403, {"error": "Owner access required"})
+                return
+            try:
+                self.send_json(200, {"stats": get_owner_stats()})
+            except Exception as exc:
+                print(f"[OWNER STATS] ERROR: {type(exc).__name__}", flush=True)
+                self.send_json(500, {"error": "Could not load owner statistics"})
+            return
+
         if self.path == "/health":
             self.send_json(200, {
                 "status": "ok",
@@ -1426,8 +1478,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path in ("/api/chats/sync", "/api/chats/delete"):
-            user = get_session_user(self.auth_token())
+            token = self.auth_token()
+            user = get_session_user(token)
             if not user:
+                print("[CHAT SYNC] Unauthorized request", flush=True)
                 self.send_json(401, {"error": "Authentication required"})
                 return
             try:
@@ -1441,7 +1495,14 @@ class Handler(BaseHTTPRequestHandler):
                 )
 
                 if self.path == "/api/chats/sync":
-                    save_user_chats(user["id"], data.get("chats"))
+                    items = data.get("chats")
+                    count = len(items) if isinstance(items, list) else -1
+                    print(
+                        f"[CHAT SYNC] Received user_id={user['id']} chats={count}",
+                        flush=True
+                    )
+                    save_user_chats(user["id"], items)
+                    print("[CHAT SYNC] Saved successfully", flush=True)
                     self.send_json(200, {"ok": True})
                 else:
                     chat_id = data.get("chat_id")
@@ -1452,8 +1513,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, {"ok": True, "deleted": deleted})
 
             except (ValueError, TypeError) as exc:
+                print(f"[CHAT SYNC] Invalid data: {type(exc).__name__}: {exc}", flush=True)
                 self.send_json(400, {"error": str(exc)})
-            except Exception:
+            except Exception as exc:
+                print(f"[CHAT SYNC] ERROR: {type(exc).__name__}: {exc}", flush=True)
                 self.send_json(500, {"error": "Chat operation failed"})
             return
 
@@ -1556,6 +1619,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     init_db()
     init_chat_tables()
+    init_subscription_tables()
     if TTS_ENABLED:
         print("[TTS] Предварительная загрузка Mat-TTS...", flush=True)
         try:

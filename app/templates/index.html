@@ -297,6 +297,29 @@ footer {
 #authMessage{min-height:18px;margin-top:10px;color:#ff9b9b;font-size:13px}
 @media(max-width:500px){.auth-actions{gap:4px}.auth-actions button{padding:7px 8px;font-size:12px}#authStatus{max-width:85px}}
 
+
+/* DEADPOOL billing */
+.billing-section{margin:0 0 28px;padding:18px;border:1px solid var(--border);border-radius:15px;background:var(--panel)}
+.billing-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.billing-section h2{font-size:21px;margin:0 0 12px}
+.billing-current{color:var(--muted);font-size:14px;margin:0 0 16px}
+.billing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.billing-card{padding:15px;border:1px solid var(--border);border-radius:12px;background:#121218;min-width:0}
+.billing-card h3{margin:0 0 10px;font-size:18px}
+.billing-price{font-size:25px;font-weight:800;margin:12px 0}
+.billing-card select{width:100%;margin:5px 0 10px}
+.billing-card button{width:100%;padding:10px;border:1px solid #444;border-radius:9px;background:#292932;color:#aaa}
+.billing-card button:disabled{opacity:.7;cursor:not-allowed}
+.billing-hint{font-size:12px;color:var(--muted);line-height:1.5;margin-top:9px}
+.billing-stats{margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}
+.billing-stats h3{margin:0 0 12px}
+.billing-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.billing-stat{padding:12px;border:1px solid var(--border);border-radius:10px}
+.billing-stat strong{display:block;font-size:22px;margin-top:5px}
+.billing-stat span{font-size:12px;color:var(--muted)}
+.billing-error{color:#ff9999;font-size:13px;margin-top:10px}
+@media(max-width:620px){.billing-grid{grid-template-columns:1fr}.billing-stat-grid{grid-template-columns:1fr 1fr}}
+
 </style>
 </head>
 <body>
@@ -334,6 +357,38 @@ footer {
 </section>
 
 <main>
+
+<section class="billing-section" id="billingSection">
+    <div class="billing-heading">
+        <h2 id="billingTitle">Тарифы DEADPOOL</h2>
+    </div>
+    <p class="billing-current" id="billingCurrent">Загрузка подписки...</p>
+    <div class="billing-grid" id="billingGrid"></div>
+    <div class="billing-hint" id="billingHint">
+        Оплата пока не подключена. Тарифы и цены отображаются из каталога сервера.
+    </div>
+    <div class="billing-error" id="billingError" role="status"></div>
+
+    <div class="billing-stats" id="ownerStats" hidden>
+        <h3 id="ownerStatsTitle">Статистика владельца</h3>
+        <div class="billing-stat-grid">
+            <div class="billing-stat">
+                <span id="statUsersLabel">Всего пользователей</span>
+                <strong id="statUsers">—</strong>
+            </div>
+            <div class="billing-stat">
+                <span id="statVerifiedLabel">Подтверждённые email</span>
+                <strong id="statVerified">—</strong>
+            </div>
+            <div class="billing-stat">
+                <span id="statActiveLabel">Активные подписки</span>
+                <strong id="statActive">—</strong>
+            </div>
+        </div>
+        <p class="billing-hint" id="statPlans"></p>
+    </div>
+</section>
+
     <section class="chat-tools">
         <div class="chat-tools-top">
             <button id="newChat" type="button">＋ Новый чат</button>
@@ -510,6 +565,220 @@ const authText = {
     }
 };
 
+
+let billingCatalog = null;
+let billingRequestRunning = false;
+
+const billingText = {
+    ru: {
+        title:"Тарифы DEADPOOL",
+        loading:"Загружаем подписку...",
+        guest:"Войдите в аккаунт, чтобы увидеть свою подписку.",
+        current:"Текущий тариф",
+        free:"Бесплатный тариф",
+        days:"дн.",
+        month:"1 месяц",
+        three:"3 месяца",
+        year:"12 месяцев",
+        unavailable:"Оплата пока не подключена",
+        hint:"Оплата пока не подключена. Покупка и активация тарифа сейчас недоступны.",
+        owner:"Статистика владельца",
+        users:"Всего пользователей",
+        verified:"Подтверждённые email",
+        active:"Активные подписки",
+        plans:"Подписки по тарифам",
+        expired:"Подписка не активна",
+        until:"Действует до",
+        error:"Не удалось загрузить данные подписки."
+    },
+    en: {
+        title:"DEADPOOL plans",
+        loading:"Loading subscription...",
+        guest:"Sign in to see your subscription.",
+        current:"Current plan",
+        free:"Free plan",
+        days:"days",
+        month:"1 month",
+        three:"3 months",
+        year:"12 months",
+        unavailable:"Payments are not connected yet",
+        hint:"Payments are not connected. Purchasing and activating plans are currently unavailable.",
+        owner:"Owner statistics",
+        users:"Total users",
+        verified:"Verified emails",
+        active:"Active subscriptions",
+        plans:"Subscriptions by plan",
+        expired:"Subscription inactive",
+        until:"Valid until",
+        error:"Could not load subscription data."
+    }
+};
+
+function billingMoney(value) {
+    return new Intl.NumberFormat(currentLanguage === "ru" ? "ru-RU" : "en-US", {
+        style:"currency", currency:"RUB", maximumFractionDigits:0
+    }).format(Number(value) || 0);
+}
+
+function renderBillingPlans() {
+    const grid = document.getElementById("billingGrid");
+    const t = billingText[currentLanguage];
+    if (!grid || !billingCatalog) return;
+
+    grid.replaceChildren();
+
+    const definitions = [
+        {key:"FREE", name:"FREE", periods:[]},
+        {key:"PRO", name:"PRO", periods:["PRO_1","PRO_3","PRO_12"]},
+        {key:"ULTIMATE", name:"ULTIMATE", periods:["ULTIMATE_1","ULTIMATE_3","ULTIMATE_12"]}
+    ];
+
+    const periodNames = [t.month, t.three, t.year];
+
+    for (const definition of definitions) {
+        const card = document.createElement("article");
+        card.className = "billing-card";
+
+        const heading = document.createElement("h3");
+        heading.textContent = definition.name;
+        card.appendChild(heading);
+
+        if (!definition.periods.length) {
+            const price = document.createElement("div");
+            price.className = "billing-price";
+            price.textContent = billingMoney(0);
+            card.appendChild(price);
+
+            const description = document.createElement("div");
+            description.className = "billing-hint";
+            description.textContent = t.free;
+            card.appendChild(description);
+        } else {
+            const select = document.createElement("select");
+            select.setAttribute("aria-label", definition.name);
+
+            definition.periods.forEach((code, index) => {
+                const option = document.createElement("option");
+                option.value = code;
+                option.textContent = periodNames[index];
+                select.appendChild(option);
+            });
+
+            const price = document.createElement("div");
+            price.className = "billing-price";
+
+            const updatePrice = () => {
+                const plan = billingCatalog[select.value];
+                price.textContent = plan ? billingMoney(plan.price) : "—";
+            };
+
+            select.addEventListener("change", updatePrice);
+            card.appendChild(select);
+            card.appendChild(price);
+            updatePrice();
+
+            const button = document.createElement("button");
+            button.type = "button";
+            button.disabled = true;
+            button.textContent = t.unavailable;
+            card.appendChild(button);
+        }
+
+        grid.appendChild(card);
+    }
+}
+
+async function refreshBilling() {
+    if (billingRequestRunning) return;
+    billingRequestRunning = true;
+
+    const t = billingText[currentLanguage];
+    const current = document.getElementById("billingCurrent");
+    const error = document.getElementById("billingError");
+    const statsPanel = document.getElementById("ownerStats");
+
+    try {
+        document.getElementById("billingTitle").textContent = t.title;
+        document.getElementById("billingHint").textContent = t.hint;
+        document.getElementById("ownerStatsTitle").textContent = t.owner;
+        document.getElementById("statUsersLabel").textContent = t.users;
+        document.getElementById("statVerifiedLabel").textContent = t.verified;
+        document.getElementById("statActiveLabel").textContent = t.active;
+
+        if (!billingCatalog) {
+            const plansResponse = await fetch("/api/plans");
+            if (!plansResponse.ok) throw new Error("plans");
+            const plansData = await plansResponse.json();
+            billingCatalog = plansData.plans || {};
+        }
+
+        renderBillingPlans();
+
+        if (!authUser) {
+            current.textContent = t.guest;
+            statsPanel.hidden = true;
+            return;
+        }
+
+        current.textContent = t.loading;
+
+        const response = await fetch("/api/subscription", {
+            credentials:"same-origin"
+        });
+
+        if (!response.ok) throw new Error("subscription");
+
+        const data = await response.json();
+        const sub = data.subscription || {};
+        const planName = sub.plan || "FREE";
+
+        let status = `${t.current}: ${planName}`;
+
+        if (planName === "FREE") {
+            status += ` · ${t.free}`;
+        } else if (sub.expires_at) {
+            const date = new Date(Number(sub.expires_at) * 1000);
+            status += ` · ${t.until}: ${date.toLocaleDateString()}`;
+            if (sub.days_left !== null && sub.days_left !== undefined) {
+                status += ` · ${sub.days_left} ${t.days}`;
+            }
+        }
+
+        current.textContent = status;
+
+        const isOwner = authUser.role === "owner";
+        statsPanel.hidden = !isOwner;
+
+        if (isOwner) {
+            const statsResponse = await fetch("/api/owner/stats", {
+                credentials:"same-origin"
+            });
+
+            if (!statsResponse.ok) throw new Error("owner stats");
+
+            const result = await statsResponse.json();
+            const stats = result.stats || {};
+
+            document.getElementById("statUsers").textContent = stats.total_users ?? 0;
+            document.getElementById("statVerified").textContent = stats.verified_users ?? 0;
+            document.getElementById("statActive").textContent = stats.active_subscriptions ?? 0;
+
+            const byPlan = stats.subscriptions_by_plan || {};
+            document.getElementById("statPlans").textContent =
+                `${t.plans}: ` +
+                (Object.keys(byPlan).length
+                    ? Object.entries(byPlan).map(([name, count]) => `${name}: ${count}`).join(" · ")
+                    : "0");
+        }
+    } catch (err) {
+        console.warn("DEADPOOL billing:", err);
+        error.textContent = t.error;
+        statsPanel.hidden = true;
+    } finally {
+        billingRequestRunning = false;
+    }
+}
+
 function updateAuthLanguage() {
     const t = authText[currentLanguage];
     authLoginOpen.textContent = t.loginOpen;
@@ -536,6 +805,7 @@ function updateAuthView() {
         authMode === "login" ? t.loginButton : t.registerButton;
     authPassword.autocomplete =
         authMode === "login" ? "current-password" : "new-password";
+    void refreshBilling();
 }
 
 function openAuth(mode) {
@@ -548,14 +818,18 @@ function openAuth(mode) {
 }
 
 async function refreshAuth() {
+    cloudDebug("[CLOUD DEBUG] refreshAuth started");
     try {
         const response = await fetch("/api/auth/me");
         const data = await response.json();
         authUser = data.user || null;
+        cloudDebug("[CLOUD DEBUG] auth status:", response.status, "user:", !!authUser);
     } catch (error) {
+        cloudDebug("[CLOUD DEBUG] auth error:", error?.message || error);
         console.warn("DEADPOOL auth status:", error);
         authUser = null;
     }
+    cloudDebug("[CLOUD DEBUG] auth resolved:", !!authUser);
     if (authUser) await activateAccountChats(authUser);
     updateAuthView();
 }
@@ -577,7 +851,9 @@ authLogout.addEventListener("click", async () => {
 
     authLogout.disabled = true;
     try {
+        cloudDebug("[CLOUD DEBUG] before queue");
         await cloudSyncQueue.catch(() => {});
+        cloudDebug("[CLOUD DEBUG] after queue");
         const response = await fetch("/api/auth/logout", {method:"POST"});
         if (!response.ok) throw new Error("logout_failed");
         authUser = null;
@@ -879,10 +1155,39 @@ function queueCloudSave() {
     return cloudSyncQueue;
 }
 
+
+function cloudDebug(...args) {
+    let panel = document.getElementById("deadpool-cloud-debug");
+    if (!panel) {
+        panel = document.createElement("div");
+        panel.id = "deadpool-cloud-debug";
+        panel.style.cssText = `
+            position:fixed; z-index:999999; left:8px; right:8px;
+            bottom:8px; max-height:35vh; overflow:auto;
+            background:#111; color:#7CFC98; border:1px solid #777;
+            border-radius:10px; padding:10px; font:12px monospace;
+            white-space:pre-wrap; overflow-wrap:anywhere;
+        `;
+        document.body.appendChild(panel);
+    }
+    const line = args.map(value => {
+        if (typeof value === "string") return value;
+        try { return JSON.stringify(value); }
+        catch (_) { return String(value); }
+    }).join(" ");
+    panel.textContent += line + "\n";
+}
+
 async function activateAccountChats(user) {
-    if (!user || !user.id) return;
+    cloudDebug("[CLOUD DEBUG] activate called", user);
+
+    if (!user || !user.id) {
+        cloudDebug("[CLOUD DEBUG] missing user id");
+        return;
+    }
 
     const ownerId = user.id;
+    cloudDebug("[CLOUD DEBUG] owner id:", ownerId);
     const accountKey = `${STORAGE_KEY}_user_${ownerId}`;
 
     try {
@@ -891,7 +1196,9 @@ async function activateAccountChats(user) {
         const accountChats = readStoredChats(accountKey);
         const guestChats = readStoredChats(STORAGE_KEY);
 
+        cloudDebug("[CLOUD DEBUG] before GET /api/chats");
         const response = await fetch("/api/chats");
+        cloudDebug("[CLOUD DEBUG] GET status:", response.status);
         if (!response.ok) throw new Error("Cloud history load failed");
 
         const data = await response.json();
@@ -924,7 +1231,7 @@ async function activateAccountChats(user) {
         renderMessages();
         console.info("DEADPOOL: история аккаунта синхронизирована");
     } catch (error) {
-        console.error("DEADPOOL account history:", error);
+        cloudDebug("[CLOUD DEBUG] HISTORY ERROR:", error?.message || error);
 
         if (!authUser || authUser.id !== ownerId) return;
 
