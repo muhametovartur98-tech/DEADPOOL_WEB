@@ -32,6 +32,7 @@ if _ENV_FILE.is_file():
 
 from ai import generate_reply
 from auth import init_db, init_chat_tables, save_user_chats, get_user_chats, delete_user_chat, register_user, authenticate_user, create_session, get_session_user, revoke_session, init_subscription_tables, get_subscription, get_owner_stats, PLAN_CATALOG
+from feedback import init_feedback_tables, set_site_rating, get_user_feedback, save_site_suggestion, get_owner_feedback
 from analytics import init_analytics_tables, classify_analytics_category, record_analytics_event, get_owner_analytics
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -1085,6 +1086,33 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+
+        if self.path == "/api/feedback/me":
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            try:
+                self.send_json(200, get_user_feedback(user["id"]))
+            except Exception as exc:
+                print(f"[FEEDBACK ME] {type(exc).__name__}", flush=True)
+                self.send_json(500, {"error": "Could not load feedback"})
+            return
+
+        if self.path == "/api/owner/feedback":
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            if user.get("role") != "owner":
+                self.send_json(403, {"error": "Owner access required"})
+                return
+            try:
+                self.send_json(200, {"feedback": get_owner_feedback()})
+            except Exception as exc:
+                print(f"[OWNER FEEDBACK] {type(exc).__name__}", flush=True)
+                self.send_json(500, {"error": "Could not load feedback"})
+            return
         if self.path == "/api/chats":
             user = get_session_user(self.auth_token())
             if not user:
@@ -1494,6 +1522,42 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+
+        if self.path in (
+            "/api/feedback/rating",
+            "/api/feedback/suggestion"
+        ):
+            if not self.auth_origin_ok():
+                self.send_json(403, {"error": "Invalid request origin"})
+                return
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            try:
+                data = self.auth_request_data()
+                if self.path == "/api/feedback/rating":
+                    rating = data.get("rating")
+                    if type(rating) is not int or rating not in (-1, 1):
+                        self.send_json(400, {"error": "Invalid rating"})
+                        return
+                    set_site_rating(user["id"], rating)
+                    self.send_json(200, {"ok": True, "rating": rating})
+                else:
+                    suggestion = data.get("suggestion")
+                    if not isinstance(suggestion, str):
+                        self.send_json(400, {"error": "Invalid suggestion"})
+                        return
+                    save_site_suggestion(user["id"], suggestion)
+                    self.send_json(200, {"ok": True})
+            except ValueError as exc:
+                reason = str(exc)
+                status = 429 if reason == "suggestion_rate_limited" else 400
+                self.send_json(status, {"error": reason})
+            except Exception as exc:
+                print(f"[FEEDBACK POST] {type(exc).__name__}", flush=True)
+                self.send_json(500, {"error": "Could not save feedback"})
+            return
         if self.path in ("/api/auth/register", "/api/auth/login"):
             self.handle_auth_post()
             return
@@ -1653,6 +1717,7 @@ if __name__ == "__main__":
     init_chat_tables()
     init_subscription_tables()
     init_analytics_tables()
+    init_feedback_tables()
     if TTS_ENABLED:
         print("[TTS] Предварительная загрузка Mat-TTS...", flush=True)
         try:

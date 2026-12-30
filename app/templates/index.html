@@ -340,6 +340,15 @@ footer {
 
 @media(max-width:620px){.billing-grid{grid-template-columns:1fr}.billing-stat-grid{grid-template-columns:1fr 1fr}}
 
+
+.feedback-votes{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+.feedback-votes button,#feedbackSuggestionSubmit{padding:10px 14px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:inherit;cursor:pointer}
+.feedback-votes button[aria-pressed="true"]{border-color:var(--accent);outline:1px solid var(--accent)}
+#feedbackSuggestion{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:inherit;font:inherit;resize:vertical}
+#feedbackSuggestionForm label{display:block;margin-top:14px}
+.feedback-suggestion{padding:12px;border:1px solid var(--border);border-radius:10px;overflow-wrap:anywhere}
+.feedback-suggestion small{display:block;color:var(--muted);margin-bottom:7px}
+
 </style>
 </head>
 <body>
@@ -406,6 +415,22 @@ footer {
             </div>
         </div>
         <p class="billing-hint" id="statPlans"></p>
+
+            <div class="analytics-section" id="ownerFeedbackPanel">
+                <h4 id="ownerFeedbackTitle">Отзывы о сайте и AI</h4>
+                <div class="billing-stat-grid">
+                    <div class="billing-stat"><span id="feedbackLikesLabel">Нравится</span><strong id="ownerFeedbackLikes">—</strong></div>
+                    <div class="billing-stat"><span id="feedbackDislikesLabel">Не нравится</span><strong id="ownerFeedbackDislikes">—</strong></div>
+                    <div class="billing-stat"><span id="feedbackPositiveLabel">Положительные оценки</span><strong id="ownerFeedbackPositive">—</strong></div>
+                    <div class="billing-stat"><span id="feedbackSuggestionsLabel">Предложений</span><strong id="ownerFeedbackSuggestions">—</strong></div>
+                </div>
+                <h4 id="ownerFeedbackDailyTitle">Голоса за 30 дней</h4>
+                <div id="ownerFeedbackDaily" class="analytics-categories"></div>
+                <h4 id="ownerSuggestionsTitle">Последние предложения</h4>
+                <div id="ownerFeedbackSuggestionsList" class="analytics-categories"></div>
+                <p class="billing-error" id="ownerFeedbackError" role="status"></p>
+            </div>
+
         <div class="analytics-section">
             <h4 id="analyticsUsersTitle">Регистрации</h4>
             <div class="billing-stat-grid">
@@ -442,6 +467,35 @@ footer {
             </p>
             <p class="billing-error" id="analyticsError" role="status"></p>
         </div>
+    </div>
+</section>
+
+
+<section class="billing-section" id="feedbackSection">
+    <h2 id="feedbackTitle">Нравится ли вам наш сайт и AI?</h2>
+    <p class="billing-current" id="feedbackIntro">
+        Оцените DEADPOOL целиком — сайт и работу AI.
+    </p>
+    <p class="billing-hint" id="feedbackLoginHint" hidden>
+        Войдите в аккаунт, чтобы оставить отзыв или предложение.
+    </p>
+    <div id="feedbackControls" hidden>
+        <div class="feedback-votes">
+            <button type="button" id="feedbackLike">👍 Нравится</button>
+            <button type="button" id="feedbackDislike">👎 Не нравится</button>
+        </div>
+        <p class="billing-hint" id="feedbackVoteStatus" role="status"></p>
+        <form id="feedbackSuggestionForm">
+            <label id="feedbackSuggestionLabel" for="feedbackSuggestion">
+                Что можно улучшить?
+            </label>
+            <textarea id="feedbackSuggestion" maxlength="2000" minlength="5"
+                rows="4" placeholder="Ваше предложение..." required></textarea>
+            <button type="submit" id="feedbackSuggestionSubmit">
+                Отправить предложение
+            </button>
+            <p class="billing-hint" id="feedbackSuggestionStatus" role="status"></p>
+        </form>
     </div>
 </section>
 
@@ -1137,6 +1191,202 @@ function updateAuthLanguage() {
     updateAuthView();
 }
 
+
+let currentSiteRating = null;
+
+function updateFeedbackLanguage() {
+    const en = currentLanguage === "en";
+    const labels = {
+        feedbackTitle: en ? "Do you like our website and AI?" : "Нравится ли вам наш сайт и AI?",
+        feedbackIntro: en ? "Rate DEADPOOL as a whole — the website and AI experience." : "Оцените DEADPOOL целиком — сайт и работу AI.",
+        feedbackLoginHint: en ? "Sign in to leave a rating or suggestion." : "Войдите в аккаунт, чтобы оставить отзыв или предложение.",
+        feedbackLike: en ? "👍 Like" : "👍 Нравится",
+        feedbackDislike: en ? "👎 Dislike" : "👎 Не нравится",
+        feedbackSuggestionLabel: en ? "What could we improve?" : "Что можно улучшить?",
+        feedbackSuggestionSubmit: en ? "Send suggestion" : "Отправить предложение",
+        ownerFeedbackTitle: en ? "Website and AI feedback" : "Отзывы о сайте и AI",
+        feedbackLikesLabel: en ? "Likes" : "Нравится",
+        feedbackDislikesLabel: en ? "Dislikes" : "Не нравится",
+        feedbackPositiveLabel: en ? "Positive ratings" : "Положительные оценки",
+        feedbackSuggestionsLabel: en ? "Suggestions" : "Предложений",
+        ownerFeedbackDailyTitle: en ? "Votes over 30 days" : "Голоса за 30 дней",
+        ownerSuggestionsTitle: en ? "Recent suggestions" : "Последние предложения"
+    };
+    for (const [id, value] of Object.entries(labels)) {
+        const el = document.getElementById(id);
+        if (el) {
+            if (id === "feedbackSuggestionLabel") el.textContent = value;
+            else if (id === "feedbackLoginHint") el.textContent = value;
+            else el.textContent = value;
+        }
+    }
+    const field = document.getElementById("feedbackSuggestion");
+    if (field) field.placeholder = en ? "Your suggestion..." : "Ваше предложение...";
+}
+
+function setFeedbackMessage(id, ru, en) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = currentLanguage === "en" ? en : ru;
+}
+
+function renderOwnerFeedback(data) {
+    const put = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(value);
+    };
+    put("ownerFeedbackLikes", data.likes ?? 0);
+    put("ownerFeedbackDislikes", data.dislikes ?? 0);
+    put("ownerFeedbackPositive", `${data.positive_percent ?? 0}%`);
+    put("ownerFeedbackSuggestions", data.suggestion_count ?? 0);
+
+    const daily = document.getElementById("ownerFeedbackDaily");
+    daily.replaceChildren();
+    for (const item of (data.daily || [])) {
+        const line = document.createElement("div");
+        line.className = "analytics-category";
+        const head = document.createElement("div");
+        head.className = "analytics-category-head";
+        const date = document.createElement("span");
+        date.textContent = item.date;
+        const count = document.createElement("strong");
+        count.textContent = `👍 ${item.likes} · 👎 ${item.dislikes}`;
+        head.append(date, count);
+        line.appendChild(head);
+        daily.appendChild(line);
+    }
+
+    const list = document.getElementById("ownerFeedbackSuggestionsList");
+    list.replaceChildren();
+    for (const item of (data.suggestions || [])) {
+        const card = document.createElement("div");
+        card.className = "feedback-suggestion";
+        const meta = document.createElement("small");
+        meta.textContent = `${item.email} · ${new Date(item.created_at * 1000).toLocaleString()} · ${item.status}`;
+        const body = document.createElement("div");
+        body.textContent = item.suggestion;
+        card.append(meta, body);
+        list.appendChild(card);
+    }
+    if (!list.children.length) {
+        const empty = document.createElement("p");
+        empty.className = "billing-hint";
+        empty.textContent = currentLanguage === "en" ? "No suggestions yet." : "Предложений пока нет.";
+        list.appendChild(empty);
+    }
+}
+
+async function refreshFeedback() {
+    const controls = document.getElementById("feedbackControls");
+    const loginHint = document.getElementById("feedbackLoginHint");
+    const panel = document.getElementById("ownerFeedbackPanel");
+
+    if (!authUser) {
+        controls.hidden = true;
+        loginHint.hidden = false;
+        if (panel) panel.hidden = true;
+        currentSiteRating = null;
+        return;
+    }
+
+    loginHint.hidden = true;
+    controls.hidden = false;
+    try {
+        const response = await fetch("/api/feedback/me", {credentials:"same-origin"});
+        if (!response.ok) throw new Error("feedback");
+        const data = await response.json();
+        currentSiteRating = data.rating;
+        document.getElementById("feedbackLike").setAttribute(
+            "aria-pressed", String(currentSiteRating === 1)
+        );
+        document.getElementById("feedbackDislike").setAttribute(
+            "aria-pressed", String(currentSiteRating === -1)
+        );
+        setFeedbackMessage(
+            "feedbackVoteStatus",
+            currentSiteRating === null ? "Вы ещё не оценивали сайт." : "Ваш голос сохранён. Его можно изменить.",
+            currentSiteRating === null ? "You have not rated the site yet." : "Your vote is saved. You can change it."
+        );
+    } catch (error) {
+        setFeedbackMessage("feedbackVoteStatus", "Не удалось загрузить отзыв.", "Could not load your rating.");
+    }
+
+    if (authUser.role === "owner") {
+        if (panel) panel.hidden = false;
+        try {
+            const response = await fetch("/api/owner/feedback", {credentials:"same-origin"});
+            if (!response.ok) throw new Error("owner feedback");
+            const data = await response.json();
+            renderOwnerFeedback(data.feedback || {});
+            document.getElementById("ownerFeedbackError").textContent = "";
+        } catch (error) {
+            document.getElementById("ownerFeedbackError").textContent =
+                currentLanguage === "en" ? "Could not load feedback statistics." : "Не удалось загрузить статистику отзывов.";
+        }
+    } else if (panel) {
+        panel.hidden = true;
+    }
+}
+
+document.getElementById("feedbackLike").addEventListener("click", async () => {
+    await submitSiteRating(1);
+});
+document.getElementById("feedbackDislike").addEventListener("click", async () => {
+    await submitSiteRating(-1);
+});
+
+async function submitSiteRating(rating) {
+    try {
+        const response = await fetch("/api/feedback/rating", {
+            method:"POST",
+            credentials:"same-origin",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({rating})
+        });
+        if (!response.ok) throw new Error("rating");
+        currentSiteRating = rating;
+        await refreshFeedback();
+        setFeedbackMessage("feedbackVoteStatus", "Спасибо! Ваш голос учтён.", "Thank you! Your vote has been recorded.");
+    } catch (error) {
+        setFeedbackMessage("feedbackVoteStatus", "Не удалось сохранить голос.", "Could not save your vote.");
+    }
+}
+
+document.getElementById("feedbackSuggestionForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const field = document.getElementById("feedbackSuggestion");
+    const suggestion = field.value.trim();
+    if (suggestion.length < 5) {
+        setFeedbackMessage("feedbackSuggestionStatus", "Напишите хотя бы 5 символов.", "Please enter at least 5 characters.");
+        return;
+    }
+    const submit = document.getElementById("feedbackSuggestionSubmit");
+    submit.disabled = true;
+    try {
+        const response = await fetch("/api/feedback/suggestion", {
+            method:"POST",
+            credentials:"same-origin",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({suggestion})
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            if (response.status === 429) throw new Error("rate");
+            throw new Error(data.error || "save");
+        }
+        field.value = "";
+        setFeedbackMessage("feedbackSuggestionStatus", "Спасибо! Предложение отправлено.", "Thank you! Your suggestion has been sent.");
+        if (authUser?.role === "owner") await refreshFeedback();
+    } catch (error) {
+        setFeedbackMessage(
+            "feedbackSuggestionStatus",
+            error.message === "rate" ? "Лимит: не более 5 предложений в час." : "Не удалось отправить предложение.",
+            error.message === "rate" ? "Limit: 5 suggestions per hour." : "Could not send your suggestion."
+        );
+    } finally {
+        submit.disabled = false;
+    }
+});
+
 function updateAuthView() {
     const t = authText[currentLanguage];
     const loggedIn = Boolean(authUser);
@@ -1153,6 +1403,7 @@ function updateAuthView() {
     authPassword.autocomplete =
         authMode === "login" ? "current-password" : "new-password";
     void refreshBilling();
+    void refreshFeedback();
 }
 
 function openAuth(mode) {
@@ -1280,6 +1531,7 @@ function setLanguage(lang) {
         lang === "ru" ? "＋ Новый чат" : "＋ New chat";
     document.getElementById("chatListHeading").textContent =
         lang === "ru" ? "История" : "History";
+    updateFeedbackLanguage();
     updateAuthLanguage();
 }
 
