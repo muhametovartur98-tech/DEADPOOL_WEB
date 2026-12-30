@@ -1,5 +1,5 @@
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import auth
 
 
@@ -119,25 +119,35 @@ def get_owner_feedback():
         dislikes = int(counts["dislikes"] or 0)
         total = likes + dislikes
 
-        now = int(time.time())
-        since = now - 30 * 86400
+        today = datetime.now(timezone.utc).date()
+        start_day = today - timedelta(days=29)
+
+        since = int(datetime.combine(
+            start_day, datetime.min.time(), tzinfo=timezone.utc
+        ).timestamp())
+
+        until = int(datetime.combine(
+            today + timedelta(days=1),
+            datetime.min.time(),
+            tzinfo=timezone.utc
+        ).timestamp())
+
         rows = auth.execute(db, """
             SELECT rating, updated_at
             FROM site_feedback
-            WHERE updated_at >= ?
-        """, (since,)).fetchall()
+            WHERE updated_at >= ? AND updated_at < ?
+        """, (since, until)).fetchall()
 
         daily = {}
         for offset in range(30):
-            day = datetime.fromtimestamp(
-                since + offset * 86400, timezone.utc
-            ).strftime("%Y-%m-%d")
+            day = (start_day + timedelta(days=offset)).strftime("%Y-%m-%d")
             daily[day] = {"date": day, "likes": 0, "dislikes": 0}
 
         for row in rows:
             day = datetime.fromtimestamp(
                 int(row["updated_at"]), timezone.utc
             ).strftime("%Y-%m-%d")
+
             if day in daily:
                 key = "likes" if int(row["rating"]) == 1 else "dislikes"
                 daily[day][key] += 1
