@@ -243,3 +243,163 @@ def revoke_session(token):
         execute(
             db, "DELETE FROM sessions WHERE token_hash=?", (token_hash,)
         )
+
+
+def init_chat_tables():
+    user_type = "BIGINT" if DATABASE_URL else "INTEGER"
+    with connect() as db:
+        db.execute(f"""
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY,
+                user_id {user_type} NOT NULL REFERENCES users(id)
+                    ON DELETE CASCADE,
+                title TEXT NOT NULL DEFAULT '',
+                created_at BIGINT NOT NULL,
+                updated_at BIGINT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL REFERENCES chats(id)
+                    ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at BIGINT NOT NULL,
+                position INTEGER NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_chats_user_updated
+            ON chats(user_id, updated_at)
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_order
+            ON chat_messages(chat_id, position)
+        """)
+
+
+def save_user_chats(user_id, chat_items):
+    if not isinstance(chat_items, list) or len(chat_items) > 200:
+        raise ValueError("invalid_chats")
+
+    now = int(time.time())
+    seen = set()
+
+    with connect() as db:
+        for item in chat_items:
+            if not isinstance(item, dict):
+                raise ValueError("invalid_chat")
+
+            chat_id = item.get("id")
+            title = item.get("title", "")
+            history = item.get("history", [])
+
+            if not isinstance(chat_id, str) or not chat_id or len(chat_id) > 100:
+                raise ValueError("invalid_chat_id")
+            if chat_id in seen:
+                raise ValueError("duplicate_chat_id")
+            seen.add(chat_id)
+
+            if not isinstance(title, str) or len(title) > 200:
+                raise ValueError("invalid_title")
+            if not isinstance(history, list) or len(history) > 2000:
+                raise ValueError("invalid_history")
+
+            for message in history:
+                if not isinstance(message, dict):
+                    raise ValueError("invalid_message")
+                if message.get("role") not in ("user", "assistant"):
+                    raise ValueError("invalid_role")
+                content = message.get("content")
+                if not isinstance(content, str) or len(content) > 4000:
+                    raise ValueError("invalid_content")
+
+            existing = execute(
+                db, "SELECT user_id FROM chats WHERE id=?", (chat_id,)
+            ).fetchone()
+
+            if existing and str(existing["user_id"]) != str(user_id):
+                raise ValueError("chat_owner_mismatch")
+
+            created_at = item.get("createdAt", now)
+            updated_at = item.get("updatedAt", now)
+
+            if not isinstance(created_at, (int, float)):
+                created_at = now
+            if not isinstance(updated_at, (int, float)):
+                updated_at = now
+
+            execute(db, """
+                INSERT INTO chats
+                    (id, user_id, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title=excluded.title,
+                    updated_at=excluded.updated_at
+            """, (
+                chat_id, user_id, title,
+                int(created_at), int(updated_at)
+            ))
+
+            execute(
+                db, "DELETE FROM chat_messages WHERE chat_id=?", (chat_id,)
+            )
+
+            for position, message in enumerate(history):
+                execute(db, """
+                    INSERT INTO chat_messages
+                        (id, chat_id, role, content, created_at, position)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (
+                    secrets.token_hex(16),
+                    chat_id,
+                    message["role"],
+                    message["content"],
+                    now,
+                    position
+                ))
+
+    return True
+
+
+def get_user_chats(user_id):
+    with connect() as db:
+        rows = execute(db, """
+            SELECT id, title, created_at, updated_at
+            FROM chats
+            WHERE user_id=?
+            ORDER BY updated_at DESC
+        """, (user_id,)).fetchall()
+
+        result = []
+        for chat in rows:
+            messages = execute(db, """
+                SELECT role, content
+                FROM chat_messages
+                WHERE chat_id=?
+                ORDER BY position ASC
+            """, (chat["id"],)).fetchall()
+
+            result.append({
+                "id": chat["id"],
+                "title": chat["title"],
+                "createdAt": chat["created_at"],
+                "updatedAt": chat["updated_at"],
+                "history": [
+                    {"role": m["role"], "content": m["content"]}
+                    for m in messages
+                ]
+            })
+
+        return result
+
+
+def delete_user_chat(user_id, chat_id):
+    with connect() as db:
+        cursor = execute(
+            db,
+            "DELETE FROM chats WHERE id=? AND user_id=?",
+            (chat_id, user_id)
+        )
+        return cursor.rowcount > 0

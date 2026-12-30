@@ -556,6 +556,7 @@ async function refreshAuth() {
         console.warn("DEADPOOL auth status:", error);
         authUser = null;
     }
+    if (authUser) await activateAccountChats(authUser);
     updateAuthView();
 }
 
@@ -567,12 +568,21 @@ document.getElementById("authClose").addEventListener("click", () => {
 });
 
 authLogout.addEventListener("click", async () => {
+    if (send.disabled) {
+        authMessage.textContent = currentLanguage === "ru"
+            ? "Дождитесь завершения ответа DEADPOOL."
+            : "Wait until DEADPOOL finishes its response.";
+        return;
+    }
+
     authLogout.disabled = true;
     try {
+        await cloudSyncQueue.catch(() => {});
         const response = await fetch("/api/auth/logout", {method:"POST"});
         if (!response.ok) throw new Error("logout_failed");
         authUser = null;
         authPanel.hidden = true;
+        loadChats();
         updateAuthView();
     } catch (error) {
         authMessage.textContent = authText[currentLanguage].network;
@@ -622,6 +632,7 @@ authForm.addEventListener("submit", async (event) => {
         }
 
         authUser = data.user || null;
+        if (authUser) await activateAccountChats(authUser);
         authPassword.value = "";
         authPanel.hidden = true;
         updateAuthView();
@@ -721,6 +732,7 @@ function addMessage(text, type, messageIndex = -1, audioUrl = null) {
             promptBox.value = editedText;
 
             persistChats();
+            queueCloudSave();
             renderChatList();
             renderMessages();
             promptBox.focus();
@@ -767,9 +779,173 @@ function persistChats() {
                 return savedMessage;
             })
         }));
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(safeChats));
+        localStorage.setItem(activeStorageKey(), JSON.stringify(safeChats));
     } catch (error) {
         console.error("DEADPOOL storage:", error);
+    }
+}
+
+
+
+function activeStorageKey() {
+    return authUser
+        ? `${STORAGE_KEY}_user_${authUser.id}`
+        : STORAGE_KEY;
+}
+
+function readStoredChats(key) {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+        if (!Array.isArray(parsed)) return [];
+
+        return parsed
+            .filter(item => item && typeof item.id === "string"
+                && Array.isArray(item.history))
+            .map(item => ({
+                ...item,
+                createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
+                updatedAt: Number(item.updatedAt) || 0,
+                history: item.history
+                    .filter(m => m && ["user", "assistant"].includes(m.role)
+                        && typeof m.content === "string")
+                    .map(m => ({role: m.role, content: m.content}))
+            }));
+    } catch (error) {
+        console.warn("DEADPOOL stored chats:", error);
+        return [];
+    }
+}
+
+function mergeChats(...groups) {
+    const merged = new Map();
+
+    for (const group of groups) {
+        for (const item of group) {
+            const previous = merged.get(item.id);
+            if (!previous || (Number(item.updatedAt) || 0) >=
+                (Number(previous.updatedAt) || 0)) {
+                merged.set(item.id, item);
+            }
+        }
+    }
+
+    return [...merged.values()]
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+        .slice(0, 200);
+}
+
+function chatsForCloud(items) {
+    return items.slice(0, 200).map(item => ({
+        id: item.id,
+        title: String(item.title || "Новый чат").slice(0, 200),
+        createdAt: Number(item.createdAt) || Date.now(),
+        updatedAt: Number(item.updatedAt) || Date.now(),
+        history: (item.history || []).slice(-2000).map(message => ({
+            role: message.role,
+            content: String(message.content || "").slice(0, 4000)
+        })).filter(message =>
+            ["user", "assistant"].includes(message.role)
+        )
+    }));
+}
+
+let cloudSyncQueue = Promise.resolve();
+
+function queueCloudSave() {
+    if (!authUser) return Promise.resolve();
+
+    const ownerId = authUser.id;
+    const snapshot = chatsForCloud(chats);
+
+    cloudSyncQueue = cloudSyncQueue
+        .catch(() => {})
+        .then(async () => {
+            if (!authUser || authUser.id !== ownerId) return;
+
+            const response = await fetch("/api/chats/sync", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({chats: snapshot})
+            });
+
+            if (!response.ok) {
+                throw new Error("Cloud chat sync failed: " + response.status);
+            }
+        })
+        .catch(error => {
+            console.error("DEADPOOL cloud sync:", error);
+        });
+
+    return cloudSyncQueue;
+}
+
+async function activateAccountChats(user) {
+    if (!user || !user.id) return;
+
+    const ownerId = user.id;
+    const accountKey = `${STORAGE_KEY}_user_${ownerId}`;
+
+    try {
+        await cloudSyncQueue.catch(() => {});
+
+        const accountChats = readStoredChats(accountKey);
+        const guestChats = readStoredChats(STORAGE_KEY);
+
+        const response = await fetch("/api/chats");
+        if (!response.ok) throw new Error("Cloud history load failed");
+
+        const data = await response.json();
+        const remoteChats = Array.isArray(data.chats) ? data.chats : [];
+
+        const merged = mergeChats(accountChats, guestChats, remoteChats);
+        const upload = await fetch("/api/chats/sync", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({chats: chatsForCloud(merged)})
+        });
+
+        if (!upload.ok) throw new Error("Cloud history merge failed");
+
+        if (!authUser || authUser.id !== ownerId) return;
+
+        chats = merged;
+        if (chats.length) {
+            activeChatId = chats[0].id;
+            conversationHistory = chats[0].history.slice(-20);
+            promptBox.value = chats[0].draft || "";
+        } else {
+            activeChatId = null;
+            conversationHistory = [];
+            createChat();
+        }
+
+        persistChats();
+        renderChatList();
+        renderMessages();
+        console.info("DEADPOOL: история аккаунта синхронизирована");
+    } catch (error) {
+        console.error("DEADPOOL account history:", error);
+
+        if (!authUser || authUser.id !== ownerId) return;
+
+        chats = mergeChats(
+            readStoredChats(accountKey),
+            readStoredChats(STORAGE_KEY)
+        );
+
+        if (chats.length) {
+            activeChatId = chats[0].id;
+            conversationHistory = chats[0].history.slice(-20);
+            promptBox.value = chats[0].draft || "";
+        } else {
+            activeChatId = null;
+            conversationHistory = [];
+            createChat();
+        }
+
+        persistChats();
+        renderChatList();
+        renderMessages();
     }
 }
 
@@ -786,6 +962,7 @@ function createChat() {
         id: Date.now().toString() + Math.random().toString(16).slice(2),
         title: currentLanguage === "ru" ? "Новый чат" : "New chat",
         history: [],
+        createdAt: Date.now(),
         updatedAt: Date.now()
     };
 
@@ -794,6 +971,7 @@ function createChat() {
     conversationHistory = [];
 
     persistChats();
+    queueCloudSave();
     renderChatList();
     renderMessages();
 
@@ -840,10 +1018,13 @@ function renderChatList() {
             currentLanguage === "ru" ? "Удалить чат" : "Delete chat"
         );
 
-        remove.addEventListener("click", () => {
-            chats = chats.filter(chatItem => chatItem.id !== item.id);
+        remove.addEventListener("click", async () => {
+            const deletedId = item.id;
+            const ownerId = authUser ? authUser.id : null;
 
-            if (activeChatId === item.id) {
+            chats = chats.filter(chatItem => chatItem.id !== deletedId);
+
+            if (activeChatId === deletedId) {
                 if (chats.length) {
                     activeChatId = chats[0].id;
                     conversationHistory = chats[0].history.slice(-20);
@@ -858,6 +1039,24 @@ function renderChatList() {
             persistChats();
             renderChatList();
             renderMessages();
+
+            if (ownerId && authUser && authUser.id === ownerId) {
+                await queueCloudSave();
+                if (authUser && authUser.id === ownerId) {
+                    try {
+                        const response = await fetch("/api/chats/delete", {
+                            method: "POST",
+                            headers: {"Content-Type": "application/json"},
+                            body: JSON.stringify({chat_id: deletedId})
+                        });
+                        if (!response.ok) {
+                            throw new Error("Cloud chat delete failed");
+                        }
+                    } catch (error) {
+                        console.error("DEADPOOL cloud delete:", error);
+                    }
+                }
+            }
         });
 
         row.append(open, remove);
@@ -934,7 +1133,7 @@ function saveCurrentChat() {
     const item = chats.find(chatItem => chatItem.id === activeChatId);
     if (!item) return;
 
-    item.history = conversationHistory.slice(-20);
+    item.history = conversationHistory.slice();
 
     const firstUserMessage = item.history.find(
         message => message.role === "user"
@@ -956,7 +1155,7 @@ function saveCurrentChat() {
 
 function loadChats() {
     try {
-        const stored = localStorage.getItem(STORAGE_KEY);
+        const stored = localStorage.getItem(activeStorageKey());
         const parsed = stored ? JSON.parse(stored) : [];
 
         if (Array.isArray(parsed)) {
@@ -1201,6 +1400,7 @@ async function regenerateLastResponse() {
         delete saved.history[last].audio_url;
         saved.updatedAt = Date.now();
         persistChats();
+        queueCloudSave();
         if (activeChatId === chatId) {
             conversationHistory = saved.history.slice(-20);
             renderMessages();
@@ -1290,15 +1490,14 @@ form.addEventListener("submit", async (event) => {
     const prior = conversationHistory.slice(-20);
     const target = chats.find(item => item.id === chatId);
     if (!target) return;
+    const previousHistory = target.history.slice();
     const ctx = prepareDeadpoolAudio();
 
     const marker = lang === "ru"
         ? "📷 [Прикреплено изображение]" : "📷 [Image attached]";
     const savedMessage = requestImage
         ? (message ? message + "\n" + marker : marker) : message;
-    target.history = [...target.history, {
-        role: "user", content: savedMessage
-    }].slice(-20);
+    target.history.push({role: "user", content: savedMessage});
     target.updatedAt = Date.now();
     const first = target.history.find(item => item.role === "user");
     if (first) {
@@ -1307,6 +1506,7 @@ form.addEventListener("submit", async (event) => {
     }
     conversationHistory = target.history.slice(-20);
     persistChats();
+    queueCloudSave();
     renderChatList();
     addMessage(savedMessage, "user");
     promptBox.value = "";
@@ -1333,11 +1533,11 @@ form.addEventListener("submit", async (event) => {
         const saved = chats.find(item => item.id === chatId);
         if (!saved) { waiting.textContent = reply; return; }
         saved.history.push({role: "assistant", content: reply});
-        saved.history = saved.history.slice(-20);
         delete saved.draft;
         saved.updatedAt = Date.now();
         chats.sort((a, b) => b.updatedAt - a.updatedAt);
         persistChats();
+        queueCloudSave();
         renderChatList();
         if (requestImage && selectedImage === requestImage) clearSelectedImage();
         if (activeChatId === chatId) {
@@ -1348,9 +1548,10 @@ form.addEventListener("submit", async (event) => {
         console.error("DEADPOOL streaming API:", error);
         const failed = chats.find(item => item.id === chatId);
         if (failed) {
-            failed.history = prior.slice(-20);
+            failed.history = previousHistory;
             failed.draft = message;
             persistChats();
+            queueCloudSave();
             if (activeChatId === chatId) {
                 conversationHistory = failed.history.slice(-20);
                 renderMessages();

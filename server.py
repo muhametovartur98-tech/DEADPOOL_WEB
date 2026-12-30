@@ -10,7 +10,7 @@ import re
 import secrets
 
 from ai import generate_reply
-from auth import init_db, register_user, authenticate_user, create_session, get_session_user, revoke_session
+from auth import init_db, init_chat_tables, save_user_chats, get_user_chats, delete_user_chat, register_user, authenticate_user, create_session, get_session_user, revoke_session
 
 BASE_DIR = Path(__file__).resolve().parent
 HTML_FILE = BASE_DIR / "app" / "templates" / "index.html"
@@ -1063,6 +1063,16 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        if self.path == "/api/chats":
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            try:
+                self.send_json(200, {"chats": get_user_chats(user["id"])})
+            except Exception:
+                self.send_json(500, {"error": "Could not load chats"})
+            return
         if self.path == "/api/auth/me":
             user = get_session_user(self.auth_token())
             self.send_json(200, {"user": user})
@@ -1415,6 +1425,38 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_tts()
             return
 
+        if self.path in ("/api/chats/sync", "/api/chats/delete"):
+            user = get_session_user(self.auth_token())
+            if not user:
+                self.send_json(401, {"error": "Authentication required"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 2_000_000:
+                    self.send_json(400, {"error": "Invalid request size"})
+                    return
+
+                data = json.loads(
+                    self.rfile.read(length).decode("utf-8")
+                )
+
+                if self.path == "/api/chats/sync":
+                    save_user_chats(user["id"], data.get("chats"))
+                    self.send_json(200, {"ok": True})
+                else:
+                    chat_id = data.get("chat_id")
+                    if not isinstance(chat_id, str) or not chat_id:
+                        self.send_json(400, {"error": "Invalid chat id"})
+                        return
+                    deleted = delete_user_chat(user["id"], chat_id)
+                    self.send_json(200, {"ok": True, "deleted": deleted})
+
+            except (ValueError, TypeError) as exc:
+                self.send_json(400, {"error": str(exc)})
+            except Exception:
+                self.send_json(500, {"error": "Chat operation failed"})
+            return
+
         if self.path != "/api/chat":
             self.send_error(404)
             return
@@ -1513,6 +1555,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_db()
+    init_chat_tables()
     if TTS_ENABLED:
         print("[TTS] Предварительная загрузка Mat-TTS...", flush=True)
         try:
