@@ -88,7 +88,7 @@ def _load_model():
         ONNX_DIR,
         precision="int8",
         provider="cpu",
-        threads=4,
+        threads=1,
         load_stress_dict=True,
     )
 
