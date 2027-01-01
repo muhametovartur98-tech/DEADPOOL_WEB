@@ -9,6 +9,9 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
+import imageio_ffmpeg
+
+FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -138,7 +141,7 @@ def synthesize_to_mp3(text, filename=None):
 
             subprocess.run(
                 [
-                    "ffmpeg",
+                    FFMPEG_EXE,
                     "-y",
                     "-v",
                     "error",
@@ -197,7 +200,7 @@ def synthesize_to_wav_bytes(text):
             wav.writeframes(pcm.tobytes())
     ffmpeg_started = time.perf_counter()
     result = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error",
+        [FFMPEG_EXE, "-hide_banner", "-loglevel", "error",
          "-i", "pipe:0", "-af", FILTER, "-c:a", "pcm_s16le",
          "-f", "wav", "pipe:1"],
         input=raw.getvalue(), stdout=subprocess.PIPE,
