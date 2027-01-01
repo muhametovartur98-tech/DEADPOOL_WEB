@@ -186,8 +186,10 @@ def synthesize_to_wav_bytes(text):
     with _lock:
         tts = _load_model()
         synth_started = time.perf_counter()
+        print(f"[TTS DEBUG] synth_start chars={len(text)}", flush=True)
         audio = tts.synthesize(text, **TTS_SETTINGS)
         synth_elapsed = time.perf_counter() - synth_started
+        print(f"[TTS DEBUG] synth_done seconds={synth_elapsed:.2f}", flush=True)
         lock_elapsed = time.perf_counter() - lock_started
         audio = np.asarray(audio, dtype=np.float32).reshape(-1)
         audio = np.clip(np.nan_to_num(audio), -1, 1)
@@ -199,6 +201,7 @@ def synthesize_to_wav_bytes(text):
             wav.setframerate(tts.sample_rate)
             wav.writeframes(pcm.tobytes())
     ffmpeg_started = time.perf_counter()
+    print("[TTS DEBUG] ffmpeg_start", flush=True)
     result = subprocess.run(
         [FFMPEG_EXE, "-hide_banner", "-loglevel", "error",
          "-i", "pipe:0", "-af", FILTER, "-c:a", "pcm_s16le",
@@ -207,6 +210,7 @@ def synthesize_to_wav_bytes(text):
         stderr=subprocess.PIPE, check=True, timeout=180,
     )
     ffmpeg_elapsed = time.perf_counter() - ffmpeg_started
+    print(f"[TTS DEBUG] ffmpeg_done seconds={ffmpeg_elapsed:.2f}", flush=True)
     print(
         f"[TTS TIMING] chars={len(text)} "
         f"lock={lock_elapsed:.2f}s "
